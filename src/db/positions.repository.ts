@@ -8,6 +8,49 @@ export type InsertTruckPositionInput = {
   created_at?: string;
 };
 
+export type RecentTruckPosition = {
+  lat: number;
+  lng: number;
+  speed: number | null;
+  created_at: string;
+  distance_m: number | null;
+};
+
+export async function findRecentTruckPositionsForHouse(
+  houseId: string,
+  truckId: string,
+  limit = 12
+) {
+  const result = await query<RecentTruckPosition>(
+    `SELECT
+       p.lat,
+       p.lng,
+       p.speed,
+       p.created_at,
+       CASE
+         WHEN h.geom IS NULL THEN NULL
+         ELSE ST_Distance(
+           h.geom,
+           ST_SetSRID(ST_MakePoint(p.lng, p.lat), 4326)::geography
+         )
+       END AS distance_m
+     FROM house h
+     JOIN truck_position p ON p.truck_id = $2
+     WHERE h.id = $1
+     ORDER BY p.created_at DESC
+     LIMIT $3`,
+    [houseId, truckId, limit]
+  );
+
+  return result.rows.map((row) => ({
+    ...row,
+    lat: Number(row.lat),
+    lng: Number(row.lng),
+    speed: row.speed === null ? null : Number(row.speed),
+    distance_m: row.distance_m === null ? null : Number(row.distance_m),
+  }));
+}
+
 export async function insertTruckPosition(input: InsertTruckPositionInput) {
   const { truck_id, lat, lng, speed, created_at } = input;
 

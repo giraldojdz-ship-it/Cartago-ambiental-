@@ -235,7 +235,10 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [seenIds, setSeenIds] = useState<string[]>([]);
   const notifyEnabledRef = useRef(notifyEnabled);
+  const userIdRef = useRef(userId);
+  const chatListRef = useRef<HTMLDivElement | null>(null);
   notifyEnabledRef.current = notifyEnabled;
+  userIdRef.current = userId;
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -271,7 +274,22 @@ export default function App() {
     setChatOpen(false);
     setChatInput('');
     setChatMessages([]);
+    setChatBusy(false);
     setSeenIds(readSeenIds(userId));
+
+    fetch(`/users/${userId}/chat`)
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error('chat');
+        }
+        return response.json() as Promise<{ messages: ChatMessage[] }>;
+      })
+      .then((data) => {
+        if (!cancelled) {
+          setChatMessages((current) => (current.length === 0 ? data.messages : current));
+        }
+      })
+      .catch(() => undefined);
 
     fetch(`/users/${userId}/status`)
       .then(async (response) => {
@@ -360,6 +378,15 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  useEffect(() => {
+    const list = chatListRef.current;
+    if (!list || !chatOpen) {
+      return;
+    }
+
+    list.scrollTop = list.scrollHeight;
+  }, [chatMessages, chatOpen]);
+
   const housePoint = useMemo(
     () => parseHousePosition(status?.house.position ?? null),
     [status?.house.position]
@@ -431,6 +458,7 @@ export default function App() {
       return;
     }
 
+    const requestUserId = userId;
     setChatBusy(true);
     setChatInput('');
     setChatMessages((current) => [
@@ -438,7 +466,7 @@ export default function App() {
       { id: `user-${Date.now()}`, role: 'user', text: message },
     ]);
 
-    fetch(`/users/${userId}/chat`, {
+    fetch(`/users/${requestUserId}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message }),
@@ -450,12 +478,20 @@ export default function App() {
         return response.json() as Promise<{ answer: string }>;
       })
       .then((data) => {
+        if (userIdRef.current !== requestUserId) {
+          return;
+        }
+
         setChatMessages((current) => [
           ...current,
           { id: `bot-${Date.now()}`, role: 'bot', text: data.answer },
         ]);
       })
       .catch(() => {
+        if (userIdRef.current !== requestUserId) {
+          return;
+        }
+
         setChatMessages((current) => [
           ...current,
           {
@@ -465,7 +501,11 @@ export default function App() {
           },
         ]);
       })
-      .finally(() => setChatBusy(false));
+      .finally(() => {
+        if (userIdRef.current === requestUserId) {
+          setChatBusy(false);
+        }
+      });
   };
 
   const route = status?.route ?? null;
@@ -549,11 +589,10 @@ export default function App() {
             <div className="history-head">
               <strong>Pregúntale a Cartago</strong>
             </div>
-            <div className="chat-list">
+            <div className="chat-list" ref={chatListRef}>
               {chatMessages.length === 0 ? (
                 <p className="history-empty">
-                  Pregunta por el horario, el camión de tu ruta, las
-                  notificaciones o tu radio de alerta.
+                  Pregunta por los días, la basura, una dirección o las rutas.
                 </p>
               ) : (
                 chatMessages.map((item) => (
@@ -569,8 +608,8 @@ export default function App() {
             <div className="chat-suggestions">
               {[
                 '¿Qué días pasa el camión?',
-                '¿Ya está fuera del horario?',
-                '¿Dónde está el camión de mi ruta?',
+                '¿Puedo sacar la basura ya?',
+                '¿Qué camión pasa por Calle 10?',
               ].map((question) => (
                 <button
                   key={question}

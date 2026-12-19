@@ -37,13 +37,11 @@ export function isLlmConfigured() {
   return getLlmConfig() !== null;
 }
 
-export async function askLlm(messages: ChatMessage[]) {
-  const config = getLlmConfig();
+function wait(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
-  if (!config) {
-    throw new Error('LLM no configurado');
-  }
-
+async function requestLlm(config: LlmConfig, messages: ChatMessage[]) {
   const response = await fetch(config.url, {
     method: 'POST',
     headers: {
@@ -53,23 +51,68 @@ export async function askLlm(messages: ChatMessage[]) {
     body: JSON.stringify({
       model: config.model,
       temperature: 0.2,
+      max_tokens: 1024,
       messages,
     }),
   });
 
   if (!response.ok) {
     const detail = await response.text();
-    throw new Error(`LLM ${response.status}: ${detail.slice(0, 300)}`);
+    const error = new Error(`LLM ${response.status}: ${detail.slice(0, 300)}`);
+    (error as Error & { status?: number }).status = response.status;
+    throw error;
   }
 
   const data = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
+    choices?: Array<{
+      finish_reason?: string;
+      message?: { content?: unknown };
+    }>;
   };
-  const answer = data.choices?.[0]?.message?.content?.trim();
+  const raw = data.choices?.[0]?.message?.content;
+  const answer = Array.isArray(raw)
+    ? raw
+        .map((part) =>
+          typeof part === 'string'
+            ? part
+            : part && typeof part === 'object' && 'text' in part
+              ? String((part as { text?: unknown }).text ?? '')
+              : ''
+        )
+        .join('')
+        .trim()
+    : typeof raw === 'string'
+      ? raw.trim()
+      : '';
 
   if (!answer) {
-    throw new Error('LLM sin respuesta');
+    throw new Error(
+      `LLM sin respuesta (${data.choices?.[0]?.finish_reason ?? 'sin finish_reason'})`
+    );
   }
 
   return answer;
+}
+
+export async function askLlm(messages: ChatMessage[]) {
+  const config = getLlmConfig();
+
+  if (!config) {
+    throw new Error('LLM no configurado');
+  }
+
+  try {
+    return await requestLlm(config, messages);
+  } catch (error) {
+    const status = (error as Error & { status?: number }).status;
+    const empty =
+      error instanceof Error && error.message.startsWith('LLM sin respuesta');
+
+    if (status !== 429 && !empty) {
+      throw error;
+    }
+
+    await wait(status === 429 ? 7000 : 500);
+    return requestLlm(config, messages);
+  }
 }

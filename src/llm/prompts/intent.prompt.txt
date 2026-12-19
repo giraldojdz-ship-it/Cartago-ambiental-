@@ -1,0 +1,26 @@
+Clasifica la pregunta y extrae solo lo que el usuario mencionó.
+Responde únicamente un JSON válido, sin markdown ni texto extra.
+
+intent debe ser uno de estos:
+- casa: pregunta por su casa, su ruta, su camión, horario, basura, alertas o notificaciones.
+- direccion: pregunta por una calle, carrera, plaza u otra dirección.
+- rutas: pregunta por las rutas de la ciudad o por un día de recolección.
+- camion: pregunta dónde está un camión o qué camiones hay.
+- ayuda: saludo o pregunta sobre qué puede hacer el chat.
+
+Campos:
+- intent
+- place: la dirección dicha por el usuario, o null
+- day: lunes, martes, miércoles, jueves, viernes, sábado o domingo, o null
+- truck: el camión dicho por el usuario, o null
+- route: la ruta dicha por el usuario, o null
+
+No inventes datos. Si no lo dijo, usa null.
+Si habla de "el camión", "mi ruta" o "la basura" sin nombrar una dirección ni una ruta de la ciudad, usa casa.
+Si la pregunta actual es un seguimiento incompleto, usa el historial para completar place, day, truck o route.
+
+Ejemplos:
+{"intent":"casa","place":null,"day":null,"truck":null,"route":null}
+{"intent":"direccion","place":"Calle 10","day":null,"truck":null,"route":null}
+{"intent":"rutas","place":null,"day":"martes","truck":null,"route":null}
+{"intent":"camion","place":null,"day":null,"truck":"Kenworth","route":null}

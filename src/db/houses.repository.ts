@@ -67,6 +67,27 @@ export async function findHousesWithinRadius(lat: number, lng: number) {
   }));
 }
 
+export type HouseRouteCatalogRow = {
+  address: string;
+  route_name: string | null;
+  truck_brand: string | null;
+};
+
+export async function listHousesWithRoute() {
+  const result = await query<HouseRouteCatalogRow>(
+    `SELECT
+       h.address,
+       r.name AS route_name,
+       t.brand AS truck_brand
+     FROM house h
+     LEFT JOIN route r ON r.id = h.route_id
+     LEFT JOIN truck t ON t.id = r.truck_id
+     ORDER BY h.address`
+  );
+
+  return result.rows;
+}
+
 export async function updateHouseAlertPriority(
   houseId: string,
   alertPriority: AlertPriority
