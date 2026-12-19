@@ -11,6 +11,17 @@ export type LatestTruckPosition = {
   distance_m: number | null;
 };
 
+export async function findTruckById(truckId: string) {
+  const result = await query<{ id: string; brand: string; type: string }>(
+    `SELECT id, brand, type
+     FROM truck
+     WHERE id = $1`,
+    [truckId]
+  );
+
+  return result.rows[0] ?? null;
+}
+
 export async function findLatestTruckPositionsForHouse(houseId: string) {
   const result = await query<LatestTruckPosition>(
     `SELECT

@@ -2,6 +2,7 @@ import { FastifyReply, FastifyRequest } from 'fastify';
 import { insertTruckPosition } from '../db/positions.repository.js';
 import { findHousesWithinRadius } from '../db/houses.repository.js';
 import { findUsersByHouseIds } from '../db/users.repository.js';
+import { findTruckById } from '../db/trucks.repository.js';
 import { createNotificationIfNeeded } from '../db/notifications.repository.js';
 import { broadcast, sendToUser } from '../ws/hub.js';
 
@@ -29,6 +30,8 @@ export const receiveGpsWebhook = async (
 
   try {
     await insertTruckPosition({ truck_id, lat, lng, speed, created_at });
+    const truck = await findTruckById(truck_id);
+    const truckName = truck?.brand ?? 'Camión';
     const houses = await findHousesWithinRadius(lat, lng);
     const users = await findUsersByHouseIds(houses.map((house) => house.id));
 
@@ -48,7 +51,7 @@ export const receiveGpsWebhook = async (
           lat,
           lng,
           distance_m: Number(house.distance_m),
-          message: `El camión está a ${Math.round(Number(house.distance_m))} m de ${house.address}`,
+          message: `${truckName} está a ${Math.round(Number(house.distance_m))} m de ${house.address}`,
         });
 
         if (notification) {

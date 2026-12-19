@@ -1,0 +1,114 @@
+-- Up Migration
+
+INSERT INTO truck (id, brand, type, capacity_kg, crew) VALUES
+  ('55555555-5555-5555-5555-555555555555', 'International Durastar', 'truck', '8000', 3);
+
+INSERT INTO house (id, address, type, status, position, geom, route_id, alert_priority) VALUES
+  (
+    'abababab-abab-abab-abab-abababababab',
+    'Santiago Plaza, Calle 14 # 11-19, Cartago',
+    'branch',
+    'active',
+    '4.742452,-75.915845',
+    ST_SetSRID(ST_MakePoint(-75.915845, 4.742452), 4326)::geography,
+    NULL,
+    'alta'
+  );
+
+INSERT INTO users (id, house_id, name, email, phone) VALUES
+  (
+    'd6666666-6666-6666-6666-666666666666',
+    'abababab-abab-abab-abab-abababababab',
+    'Laura Mejia',
+    'laura.mejia@example.com',
+    '3006666666'
+  );
+
+INSERT INTO route (id, truck_id, name, start_time, end_time) VALUES
+  (
+    'f4444444-4444-4444-4444-444444444444',
+    '55555555-5555-5555-5555-555555555555',
+    'Ruta Santiago Plaza',
+    '06:00',
+    '18:00'
+  );
+
+INSERT INTO route_day (route_id, weekday) VALUES
+  ('f4444444-4444-4444-4444-444444444444', 1),
+  ('f4444444-4444-4444-4444-444444444444', 2),
+  ('f4444444-4444-4444-4444-444444444444', 3),
+  ('f4444444-4444-4444-4444-444444444444', 4),
+  ('f4444444-4444-4444-4444-444444444444', 5),
+  ('f4444444-4444-4444-4444-444444444444', 6),
+  ('f4444444-4444-4444-4444-444444444444', 7);
+
+INSERT INTO route_point (route_id, seq, lat, lng) VALUES
+  ('f4444444-4444-4444-4444-444444444444', 1, 4.757400, -75.934176),
+  ('f4444444-4444-4444-4444-444444444444', 2, 4.757876, -75.935250),
+  ('f4444444-4444-4444-4444-444444444444', 3, 4.757630, -75.933803),
+  ('f4444444-4444-4444-4444-444444444444', 4, 4.757466, -75.932187),
+  ('f4444444-4444-4444-4444-444444444444', 5, 4.757690, -75.930719),
+  ('f4444444-4444-4444-4444-444444444444', 6, 4.756934, -75.929400),
+  ('f4444444-4444-4444-4444-444444444444', 7, 4.755791, -75.928493),
+  ('f4444444-4444-4444-4444-444444444444', 8, 4.754624, -75.927293),
+  ('f4444444-4444-4444-4444-444444444444', 9, 4.753758, -75.925976),
+  ('f4444444-4444-4444-4444-444444444444', 10, 4.752951, -75.924774),
+  ('f4444444-4444-4444-4444-444444444444', 11, 4.751281, -75.924037),
+  ('f4444444-4444-4444-4444-444444444444', 12, 4.749708, -75.923645),
+  ('f4444444-4444-4444-4444-444444444444', 13, 4.749079, -75.921918),
+  ('f4444444-4444-4444-4444-444444444444', 14, 4.749085, -75.919553),
+  ('f4444444-4444-4444-4444-444444444444', 15, 4.749075, -75.917011),
+  ('f4444444-4444-4444-4444-444444444444', 16, 4.747972, -75.915988),
+  ('f4444444-4444-4444-4444-444444444444', 17, 4.746263, -75.916192),
+  ('f4444444-4444-4444-4444-444444444444', 18, 4.744210, -75.916396),
+  ('f4444444-4444-4444-4444-444444444444', 19, 4.742945, -75.915841),
+  ('f4444444-4444-4444-4444-444444444444', 20, 4.742452, -75.915845);
+
+UPDATE route r
+SET geom = line.geom
+FROM (
+  SELECT
+    route_id,
+    ST_SetSRID(
+      ST_MakeLine(ST_MakePoint(lng, lat) ORDER BY seq),
+      4326
+    )::geography AS geom
+  FROM route_point
+  WHERE route_id = 'f4444444-4444-4444-4444-444444444444'
+  GROUP BY route_id
+) line
+WHERE r.id = line.route_id;
+
+UPDATE house
+SET route_id = 'f4444444-4444-4444-4444-444444444444'
+WHERE id = 'abababab-abab-abab-abab-abababababab';
+
+INSERT INTO truck_position (truck_id, lat, lng, speed) VALUES
+  ('55555555-5555-5555-5555-555555555555', 4.757400, -75.934176, 0);
+
+-- Down Migration
+
+DELETE FROM truck_position
+WHERE truck_id = '55555555-5555-5555-5555-555555555555';
+
+UPDATE house
+SET route_id = NULL
+WHERE id = 'abababab-abab-abab-abab-abababababab';
+
+DELETE FROM route_point
+WHERE route_id = 'f4444444-4444-4444-4444-444444444444';
+
+DELETE FROM route_day
+WHERE route_id = 'f4444444-4444-4444-4444-444444444444';
+
+DELETE FROM route
+WHERE id = 'f4444444-4444-4444-4444-444444444444';
+
+DELETE FROM users
+WHERE id = 'd6666666-6666-6666-6666-666666666666';
+
+DELETE FROM house
+WHERE id = 'abababab-abab-abab-abab-abababababab';
+
+DELETE FROM truck
+WHERE id = '55555555-5555-5555-5555-555555555555';
