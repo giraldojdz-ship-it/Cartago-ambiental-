@@ -8,7 +8,7 @@
     "dev": "tsx watch --env-file=.env src/server.ts",
     "dev:web": "vite --config web/vite.config.ts",
     "dev:all": "concurrently -n api,web -c green,cyan \"npm run dev\" \"npm run dev:web\"",
-    "build": "tsc && vite build --config web/vite.config.ts",
+    "build": "tsc && mkdir -p dist/llm/prompts && cp src/llm/prompts/*.txt dist/llm/prompts/ && vite build --config web/vite.config.ts",
     "start": "node dist/server.js",
     "migrate:create": "node-pg-migrate --migration-file-language sql create",
     "migrate:up": "node --env-file=.env node_modules/.bin/node-pg-migrate up",
