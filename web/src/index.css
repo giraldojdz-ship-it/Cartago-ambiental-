@@ -285,6 +285,23 @@ select {
   color: white;
 }
 
+.visit-banner {
+  background: #e7f4ec;
+  color: #1f6b3a;
+  border-radius: 12px;
+  padding: 8px 10px;
+  display: grid;
+  gap: 2px;
+}
+
+.visit-banner strong {
+  font-size: 13px;
+}
+
+.visit-banner span {
+  font-size: 12px;
+}
+
 .schedule-banner {
   background: #fdecec;
   color: #9b2c2c;
@@ -350,15 +367,45 @@ select {
 
 .toast {
   position: absolute;
-  left: 12px;
-  right: 12px;
-  top: 12px;
-  z-index: 500;
+  left: 14px;
+  right: 14px;
+  top: 96px;
+  z-index: 40;
+  display: grid;
+  gap: 2px;
   background: #163024;
   color: white;
   padding: 12px 14px;
-  border-radius: 14px;
+  border-radius: 16px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
+  animation: toast-in 180ms ease-out;
+}
+
+.toast strong {
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+.toast span {
   font-size: 13px;
+  line-height: 1.35;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
 }
 
 .proximity-card {

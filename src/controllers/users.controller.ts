@@ -1,6 +1,7 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { findUserStatusById, listUsers } from '../db/users.repository.js';
 import { findLatestTruckPositionsForHouse } from '../db/trucks.repository.js';
+import { findLastTruckVisitInRadius } from '../db/positions.repository.js';
 import { findRecentNotificationsByUserId } from '../db/notifications.repository.js';
 import {
   findRouteByHouseId,
@@ -11,6 +12,24 @@ import {
   radiusForPriority,
   updateHouseAlertPriority,
 } from '../db/houses.repository.js';
+
+function bogotaWeekday(now = new Date()) {
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Bogota',
+    weekday: 'long',
+  }).format(now);
+  const weekdayMap: Record<string, number> = {
+    Monday: 1,
+    Tuesday: 2,
+    Wednesday: 3,
+    Thursday: 4,
+    Friday: 5,
+    Saturday: 6,
+    Sunday: 7,
+  };
+
+  return weekdayMap[weekday] ?? 1;
+}
 
 export const getUsers = async (
   _request: FastifyRequest,
@@ -42,12 +61,20 @@ export const getUserStatus = async (
         truck.truck_id !== route?.truck_id
     )
     .map((truck) => truck.truck_id);
+  const today = bogotaWeekday();
   const alternativeRoutes = (
     await findRoutesByTruckIds(nearbyOtherTruckIds)
-  ).filter((item) => item.id !== route?.id);
+  ).filter((item) => item.id !== route?.id && item.weekdays.includes(today));
   const nearestTruck = trucks
     .filter((truck) => truck.distance_m !== null)
     .sort((a, b) => Number(a.distance_m) - Number(b.distance_m))[0] ?? null;
+  const lastZoneVisit = route
+    ? await findLastTruckVisitInRadius(
+        user.house_id,
+        route.truck_id,
+        alertRadiusM
+      )
+    : null;
 
   return reply.send({
     user: {
@@ -82,6 +109,7 @@ export const getUserStatus = async (
       : null,
     notified: notifications.length > 0,
     notifications,
+    last_zone_visit_at: lastZoneVisit?.created_at ?? null,
   });
 };
 

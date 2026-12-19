@@ -4,7 +4,29 @@ import { findHousesWithinRadius } from '../db/houses.repository.js';
 import { findUsersByHouseIds } from '../db/users.repository.js';
 import { findTruckById } from '../db/trucks.repository.js';
 import { createNotificationIfNeeded } from '../db/notifications.repository.js';
+import {
+  findRouteByHouseId,
+  findRoutesByTruckIds,
+} from '../db/routes.repository.js';
 import { broadcast, sendToUser } from '../ws/hub.js';
+
+function bogotaWeekday(now = new Date()) {
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Bogota',
+    weekday: 'long',
+  }).format(now);
+  const weekdayMap: Record<string, number> = {
+    Monday: 1,
+    Tuesday: 2,
+    Wednesday: 3,
+    Thursday: 4,
+    Friday: 5,
+    Saturday: 6,
+    Sunday: 7,
+  };
+
+  return weekdayMap[weekday] ?? 1;
+}
 
 export interface GpsWebhookBody {
   truck_id: string;
@@ -34,6 +56,8 @@ export const receiveGpsWebhook = async (
     const truckName = truck?.brand ?? 'Camión';
     const houses = await findHousesWithinRadius(lat, lng);
     const users = await findUsersByHouseIds(houses.map((house) => house.id));
+    const truckRoute = (await findRoutesByTruckIds([truck_id]))[0] ?? null;
+    const today = bogotaWeekday();
 
     const housesWithUsers = houses.map((house) => ({
       ...house,
@@ -43,6 +67,36 @@ export const receiveGpsWebhook = async (
     const notifications = [];
 
     for (const house of housesWithUsers) {
+      const houseRoute = house.route_id
+        ? await findRouteByHouseId(house.id)
+        : null;
+      const isOwnRouteTruck = houseRoute?.truck_id === truck_id;
+      const isAlternativeRouteTruck =
+        Boolean(truckRoute) &&
+        Boolean(houseRoute) &&
+        truckRoute?.id !== houseRoute?.id;
+      const truckRouteRunsToday = Boolean(
+        truckRoute?.weekdays.includes(today)
+      );
+      const houseRouteRunsToday = Boolean(
+        houseRoute?.weekdays.includes(today)
+      );
+
+      if (isOwnRouteTruck && !houseRouteRunsToday) {
+        continue;
+      }
+
+      if (isAlternativeRouteTruck && !truckRouteRunsToday) {
+        continue;
+      }
+
+      const distanceLabel = Math.round(Number(house.distance_m));
+      const message = isAlternativeRouteTruck
+        ? `${truckName} de la ruta alternativa está a ${distanceLabel} m de ${house.address}`
+        : isOwnRouteTruck
+          ? `${truckName} de tu ruta está a ${distanceLabel} m de ${house.address}`
+          : `${truckName} está a ${distanceLabel} m de ${house.address}`;
+
       for (const user of house.users) {
         const notification = await createNotificationIfNeeded({
           user_id: user.id,
@@ -51,7 +105,7 @@ export const receiveGpsWebhook = async (
           lat,
           lng,
           distance_m: Number(house.distance_m),
-          message: `${truckName} está a ${Math.round(Number(house.distance_m))} m de ${house.address}`,
+          message,
         });
 
         if (notification) {

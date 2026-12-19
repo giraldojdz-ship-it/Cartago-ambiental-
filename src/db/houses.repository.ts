@@ -14,6 +14,7 @@ export type NearbyHouse = {
   type: string;
   status: string;
   position: string | null;
+  route_id: string | null;
   alert_priority: AlertPriority;
   alert_radius_m: number;
   distance_m: number;
@@ -43,6 +44,7 @@ export async function findHousesWithinRadius(lat: number, lng: number) {
        h.type,
        h.status,
        h.position,
+       h.route_id,
        h.alert_priority,
        ${HOUSE_RADIUS_SQL} AS alert_radius_m,
        ST_Distance(

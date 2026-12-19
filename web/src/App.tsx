@@ -74,6 +74,7 @@ type UserStatus = {
   nearest_truck: TruckStatus | null;
   notified: boolean;
   notifications: NotificationItem[];
+  last_zone_visit_at: string | null;
 };
 
 const ALERT_DISTANCE_OPTIONS = [
@@ -157,8 +158,25 @@ function minutesFromTime(value: string) {
 }
 
 function isoWeekday(date: Date) {
-  const day = date.getDay();
-  return day === 0 ? 7 : day;
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Bogota',
+    weekday: 'short',
+  }).format(date);
+  const weekdayMap: Record<string, number> = {
+    Mon: 1,
+    Tue: 2,
+    Wed: 3,
+    Thu: 4,
+    Fri: 5,
+    Sat: 6,
+    Sun: 7,
+  };
+
+  return weekdayMap[weekday] ?? 1;
+}
+
+function routeRunsToday(route: HouseRoute, now: Date) {
+  return route.weekdays.includes(isoWeekday(now));
 }
 
 function routeScheduleAlert(route: HouseRoute, now: Date) {
@@ -196,6 +214,35 @@ function routeScheduleAlert(route: HouseRoute, now: Date) {
   return null;
 }
 
+function tripHeading(
+  scheduleAlert: { title: string } | null,
+  arrived: boolean,
+  leftZoneToday: boolean,
+  eta: number | null
+) {
+  if (scheduleAlert?.title === 'Hoy no pasa') {
+    return 'Hoy no pasa el camión';
+  }
+
+  if (scheduleAlert?.title === 'Aún no empieza') {
+    return 'Aún no empieza la recolección';
+  }
+
+  if (scheduleAlert) {
+    return 'La recolección de hoy ya terminó';
+  }
+
+  if (arrived) {
+    return 'El camión ya está en tu zona';
+  }
+
+  if (leftZoneToday) {
+    return 'El camión ya pasó por tu zona';
+  }
+
+  return `Tiempo aprox: ${eta ? `${eta}:00 min` : '--:-- min'}`;
+}
+
 function formatNotificationTime(value: string) {
   return new Date(value).toLocaleString('es-CO', {
     day: '2-digit',
@@ -203,6 +250,20 @@ function formatNotificationTime(value: string) {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+function formatVisitTime(value: string) {
+  return new Date(value).toLocaleTimeString('es-CO', {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function isSameBogotaDay(value: string, now: Date) {
+  const day = (date: Date) =>
+    date.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+
+  return day(new Date(value)) === day(now);
 }
 
 function seenStorageKey(userId: string) {
@@ -226,7 +287,7 @@ export default function App() {
   const [error, setError] = useState('');
   const [clock, setClock] = useState(formatClock());
   const [now, setNow] = useState(() => new Date());
-  const [toast, setToast] = useState('');
+  const [toast, setToast] = useState<NotificationItem | null>(null);
   const [notifyEnabled, setNotifyEnabled] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
@@ -269,7 +330,7 @@ export default function App() {
     let cancelled = false;
     setStatus(null);
     setConnected(false);
-    setToast('');
+    setToast(null);
     setHistoryOpen(false);
     setChatOpen(false);
     setChatInput('');
@@ -342,7 +403,7 @@ export default function App() {
       }
 
       if (payload.type === 'notification' && notifyEnabledRef.current) {
-        setToast(payload.notification.message);
+        setToast(payload.notification);
         setStatus((current) => {
           if (!current) {
             return current;
@@ -374,7 +435,7 @@ export default function App() {
       return;
     }
 
-    const timer = window.setTimeout(() => setToast(''), 5000);
+    const timer = window.setTimeout(() => setToast(null), 5000);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -391,22 +452,40 @@ export default function App() {
     () => parseHousePosition(status?.house.position ?? null),
     [status?.house.position]
   );
+  const today = isoWeekday(now);
+  const routeRuns = status?.route
+    ? status.route.weekdays.includes(today)
+    : false;
+  const alternativeTruckIds = useMemo(
+    () =>
+      new Set(
+        (status?.alternative_routes ?? [])
+          .filter((item) => item.weekdays.includes(today))
+          .map((item) => item.truck_id)
+      ),
+    [status?.alternative_routes, today]
+  );
   const truckMarkers = useMemo(
     () =>
       (status?.trucks ?? [])
-        .filter(
-          (truck) =>
-            truck.lat !== null &&
-            truck.lng !== null &&
-            (truck.nearby || truck.truck_id === status?.route?.truck_id)
-        )
+        .filter((truck) => {
+          if (truck.lat === null || truck.lng === null) {
+            return false;
+          }
+
+          if (truck.truck_id === status?.route?.truck_id) {
+            return routeRuns;
+          }
+
+          return truck.nearby && alternativeTruckIds.has(truck.truck_id);
+        })
         .map((truck) => ({
           truck_id: truck.truck_id,
           brand: truck.brand,
           lat: truck.lat as number,
           lng: truck.lng as number,
         })),
-    [status?.trucks, status?.route?.truck_id]
+    [status?.trucks, status?.route?.truck_id, routeRuns, alternativeTruckIds]
   );
 
   const notifyRadiusM = status?.house.alert_radius_m ?? 1000;
@@ -511,14 +590,19 @@ export default function App() {
   const route = status?.route ?? null;
   const routePath = useMemo(() => route?.path ?? [], [route?.path]);
   const alternativeRoutes = useMemo(
-    () => status?.alternative_routes ?? [],
-    [status?.alternative_routes]
+    () =>
+      (status?.alternative_routes ?? []).filter((item) =>
+        item.weekdays.includes(isoWeekday(now))
+      ),
+    [status?.alternative_routes, now]
   );
   const routeTruck =
     (status?.trucks ?? []).find((truck) => truck.truck_id === route?.truck_id) ??
     null;
   const nearest = routeTruck ?? status?.nearest_truck ?? null;
+  const showRouteTruck = !route || routeRunsToday(route, now);
   const nearestMarker =
+    showRouteTruck &&
     nearest &&
     nearest.lat != null &&
     nearest.lng != null &&
@@ -539,6 +623,11 @@ export default function App() {
       ? `${formatCoordinate(nearest.lat, 'N', 'S')}, ${formatCoordinate(nearest.lng, 'E', 'W')}`
       : 'Sin coordenadas';
   const scheduleAlert = route ? routeScheduleAlert(route, now) : null;
+  const lastZoneVisitAt = status?.last_zone_visit_at ?? null;
+  const leftZoneToday =
+    Boolean(lastZoneVisitAt) &&
+    isSameBogotaDay(lastZoneVisitAt as string, now) &&
+    routeTruck?.nearby !== true;
 
   return (
     <div className="stage">
@@ -583,6 +672,17 @@ export default function App() {
         </header>
 
         {error ? <p className="error">{error}</p> : null}
+
+        {toast ? (
+          <div className="toast" role="status" key={toast.id}>
+            <strong>
+              {toast.message.includes('ruta alternativa')
+                ? 'Ruta alternativa cerca'
+                : 'Camión cerca'}
+            </strong>
+            <span>{toast.message}</span>
+          </div>
+        ) : null}
 
         {chatOpen ? (
           <section className="chat-sheet">
@@ -643,31 +743,45 @@ export default function App() {
           <>
         <section className="trip-card">
           <div className="trip-top">
-            <p>Coordenadas: {coords}</p>
-            <span className={nearest?.lat != null ? 'route-pill' : 'route-pill idle'}>
-              {nearest?.lat != null ? 'EN RUTA' : 'SIN RUTA'}
+            <p>{showRouteTruck ? `Coordenadas: ${coords}` : status?.house.address ?? 'Sin dirección'}</p>
+            <span
+              className={
+                nearest?.lat != null && !scheduleAlert
+                  ? 'route-pill'
+                  : 'route-pill idle'
+              }
+            >
+              {scheduleAlert
+                ? scheduleAlert.title === 'Hoy no pasa'
+                  ? 'HOY NO PASA'
+                  : 'FUERA DE HORARIO'
+                : nearest?.lat != null
+                  ? 'EN RUTA'
+                  : 'SIN RUTA'}
             </span>
           </div>
-          <h1>
-            {arrived
-              ? 'El camión ya está en tu zona'
-              : `Tiempo aprox: ${eta ? `${eta}:00 min` : '--:-- min'}`}
-          </h1>
+          <h1>{tripHeading(scheduleAlert, arrived, leftZoneToday, eta)}</h1>
+          {showRouteTruck ? (
+            <p className="muted">
+              Camión de Recolección ·{' '}
+              {nearest?.brand ? shortTruckName(nearest.brand) : 'Sin camión'} ·
+              Cartago
+            </p>
+          ) : null}
           <p className="muted">
-            Camión de Recolección ·{' '}
-            {nearest?.brand ? shortTruckName(nearest.brand) : 'Sin camión'} ·
-            Cartago
-          </p>
-          <p className="muted">
-            {status?.house.address ?? 'Sin dirección'} · Distancia:{' '}
-            {formatDistance(nearest?.distance_m ?? null)}
+            {status?.house.address ?? 'Sin dirección'}
+            {showRouteTruck
+              ? ` · Distancia: ${formatDistance(nearest?.distance_m ?? null)}`
+              : ''}
           </p>
           {route ? (
             <div className="route-panel">
               <div className="route-panel-top">
                 <div>
                   <strong>{route.name}</strong>
-                  <p>{shortTruckName(route.truck_brand)}</p>
+                  {showRouteTruck ? (
+                    <p>{shortTruckName(route.truck_brand)}</p>
+                  ) : null}
                 </div>
                 <span className="route-hours">
                   {formatRouteTime(route.start_time)} – {formatRouteTime(route.end_time)}
@@ -691,6 +805,12 @@ export default function App() {
           ) : (
             <p className="muted">Esta casa aún no tiene ruta de recolección</p>
           )}
+          {leftZoneToday && lastZoneVisitAt && !scheduleAlert ? (
+            <div className="visit-banner">
+              <strong>Ya estuvo en tu zona</strong>
+              <span>Última vez a las {formatVisitTime(lastZoneVisitAt)}</span>
+            </div>
+          ) : null}
           {scheduleAlert ? (
             <div className="schedule-banner">
               <strong>{scheduleAlert.title}</strong>
@@ -721,7 +841,6 @@ export default function App() {
             routePath={routePath}
             alternativeRoutes={alternativeRoutes}
           />
-          {toast ? <div className="toast">{toast}</div> : null}
         </section>
 
         <div className="proximity-card">

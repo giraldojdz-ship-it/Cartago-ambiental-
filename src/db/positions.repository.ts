@@ -51,6 +51,44 @@ export async function findRecentTruckPositionsForHouse(
   }));
 }
 
+export async function findLastTruckVisitInRadius(
+  houseId: string,
+  truckId: string,
+  radiusM: number
+) {
+  const result = await query<{ created_at: string; distance_m: number }>(
+    `SELECT
+       p.created_at,
+       ST_Distance(
+         h.geom,
+         ST_SetSRID(ST_MakePoint(p.lng, p.lat), 4326)::geography
+       ) AS distance_m
+     FROM house h
+     JOIN truck_position p ON p.truck_id = $2
+     WHERE h.id = $1
+       AND h.geom IS NOT NULL
+       AND ST_DWithin(
+         h.geom,
+         ST_SetSRID(ST_MakePoint(p.lng, p.lat), 4326)::geography,
+         $3
+       )
+     ORDER BY p.created_at DESC
+     LIMIT 1`,
+    [houseId, truckId, radiusM]
+  );
+
+  const row = result.rows[0];
+
+  if (!row) {
+    return null;
+  }
+
+  return {
+    created_at: row.created_at,
+    distance_m: Number(row.distance_m),
+  };
+}
+
 export async function insertTruckPosition(input: InsertTruckPositionInput) {
   const { truck_id, lat, lng, speed, created_at } = input;
 
