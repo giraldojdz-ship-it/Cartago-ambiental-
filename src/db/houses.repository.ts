@@ -1,38 +1,95 @@
 import { query } from './index.js';
 
+export type AlertPriority = 'alta' | 'media' | 'baja';
+
+export const ALERT_RADIUS_BY_PRIORITY: Record<AlertPriority, number> = {
+  alta: 1500,
+  media: 1000,
+  baja: 500,
+};
+
 export type NearbyHouse = {
   id: string;
   address: string;
   type: string;
   status: string;
   position: string | null;
+  alert_priority: AlertPriority;
+  alert_radius_m: number;
   distance_m: number;
 };
 
-const NEARBY_RADIUS_METERS = 1500;
+export function isAlertPriority(value: string): value is AlertPriority {
+  return value === 'alta' || value === 'media' || value === 'baja';
+}
+
+export function radiusForPriority(priority: AlertPriority) {
+  return ALERT_RADIUS_BY_PRIORITY[priority];
+}
+
+const HOUSE_RADIUS_SQL = `
+  CASE h.alert_priority
+    WHEN 'alta' THEN 1500
+    WHEN 'media' THEN 1000
+    ELSE 500
+  END
+`;
 
 export async function findHousesWithinRadius(lat: number, lng: number) {
   const result = await query<NearbyHouse>(
     `SELECT
-       id,
-       address,
-       type,
-       status,
-       position,
+       h.id,
+       h.address,
+       h.type,
+       h.status,
+       h.position,
+       h.alert_priority,
+       ${HOUSE_RADIUS_SQL} AS alert_radius_m,
        ST_Distance(
-         geom,
+         h.geom,
          ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography
        ) AS distance_m
-     FROM house
-     WHERE geom IS NOT NULL
+     FROM house h
+     WHERE h.geom IS NOT NULL
        AND ST_DWithin(
-         geom,
+         h.geom,
          ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography,
-         $3
+         ${HOUSE_RADIUS_SQL}
        )
      ORDER BY distance_m`,
-    [lng, lat, NEARBY_RADIUS_METERS]
+    [lng, lat]
   );
 
-  return result.rows;
+  return result.rows.map((house) => ({
+    ...house,
+    alert_radius_m: Number(house.alert_radius_m),
+    distance_m: Number(house.distance_m),
+  }));
+}
+
+export async function updateHouseAlertPriority(
+  houseId: string,
+  alertPriority: AlertPriority
+) {
+  const result = await query<{
+    id: string;
+    alert_priority: AlertPriority;
+  }>(
+    `UPDATE house
+     SET alert_priority = $2
+     WHERE id = $1
+     RETURNING id, alert_priority`,
+    [houseId, alertPriority]
+  );
+
+  const house = result.rows[0];
+
+  if (!house) {
+    return null;
+  }
+
+  return {
+    ...house,
+    alert_radius_m: radiusForPriority(house.alert_priority),
+  };
 }

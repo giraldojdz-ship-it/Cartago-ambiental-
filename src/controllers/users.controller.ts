@@ -2,8 +2,11 @@ import { FastifyReply, FastifyRequest } from 'fastify';
 import { findUserStatusById, listUsers } from '../db/users.repository.js';
 import { findLatestTruckPositionsForHouse } from '../db/trucks.repository.js';
 import { findRecentNotificationsByUserId } from '../db/notifications.repository.js';
-
-const NEARBY_RADIUS_METERS = 1500;
+import {
+  isAlertPriority,
+  radiusForPriority,
+  updateHouseAlertPriority,
+} from '../db/houses.repository.js';
 
 export const getUsers = async (
   _request: FastifyRequest,
@@ -23,6 +26,7 @@ export const getUserStatus = async (
     return reply.code(404).send({ error: 'usuario no existe' });
   }
 
+  const alertRadiusM = radiusForPriority(user.alert_priority);
   const trucks = await findLatestTruckPositionsForHouse(user.house_id);
   const notifications = await findRecentNotificationsByUserId(user.id);
   const nearestTruck = trucks
@@ -42,21 +46,49 @@ export const getUserStatus = async (
       type: user.house_type,
       status: user.house_status,
       position: user.house_position,
+      alert_priority: user.alert_priority,
+      alert_radius_m: alertRadiusM,
     },
     trucks: trucks.map((truck) => ({
       ...truck,
       distance_m: truck.distance_m === null ? null : Number(truck.distance_m),
       nearby:
-        truck.distance_m !== null && Number(truck.distance_m) <= NEARBY_RADIUS_METERS,
+        truck.distance_m !== null && Number(truck.distance_m) <= alertRadiusM,
     })),
     nearest_truck: nearestTruck
       ? {
           ...nearestTruck,
           distance_m: Number(nearestTruck.distance_m),
-          nearby: Number(nearestTruck.distance_m) <= NEARBY_RADIUS_METERS,
+          nearby: Number(nearestTruck.distance_m) <= alertRadiusM,
         }
       : null,
     notified: notifications.length > 0,
     notifications,
   });
+};
+
+export const updateUserHouseAlertPriority = async (
+  request: FastifyRequest<{
+    Params: { id: string };
+    Body: { alert_priority?: string };
+  }>,
+  reply: FastifyReply
+) => {
+  const user = await findUserStatusById(request.params.id);
+
+  if (!user) {
+    return reply.code(404).send({ error: 'usuario no existe' });
+  }
+
+  const alertPriority = request.body?.alert_priority ?? '';
+
+  if (!isAlertPriority(alertPriority)) {
+    return reply.code(400).send({
+      error: 'alert_priority debe ser alta, media o baja',
+    });
+  }
+
+  const house = await updateHouseAlertPriority(user.house_id, alertPriority);
+
+  return reply.send({ house });
 };

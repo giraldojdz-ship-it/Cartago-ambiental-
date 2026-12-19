@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import MapView from './MapView';
+import { parseHousePosition } from './map';
 
 type UserOption = {
   id: string;
@@ -41,12 +43,28 @@ type UserStatus = {
     type: string;
     status: string;
     position: string | null;
+    alert_priority: 'alta' | 'media' | 'baja';
+    alert_radius_m: number;
   };
   trucks: TruckStatus[];
   nearest_truck: TruckStatus | null;
   notified: boolean;
   notifications: NotificationItem[];
 };
+
+const ALERT_DISTANCE_OPTIONS = [
+  { id: 'baja', label: '500 m' },
+  { id: 'media', label: '1 km' },
+  { id: 'alta', label: '1.5 km' },
+] as const;
+
+function formatAlertRadius(radiusM: number) {
+  if (radiusM >= 1000) {
+    return `${radiusM / 1000} km`;
+  }
+
+  return `${radiusM} m`;
+}
 
 function formatDistance(distance: number | null) {
   if (distance === null) {
@@ -60,12 +78,43 @@ function formatDistance(distance: number | null) {
   return `${(distance / 1000).toFixed(2)} km`;
 }
 
+function formatClock(date = new Date()) {
+  return date.toLocaleTimeString('es-CO', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function formatCoordinate(value: number, positive: string, negative: string) {
+  const hemisphere = value >= 0 ? positive : negative;
+  return `${Math.abs(value).toFixed(4)}° ${hemisphere}`;
+}
+
+function estimateEtaMinutes(distanceM: number | null, speed: number | null) {
+  if (distanceM === null) {
+    return null;
+  }
+
+  const kmh = speed && speed > 3 ? speed : 18;
+  return Math.max(1, Math.round((distanceM / 1000 / kmh) * 60));
+}
+
 export default function App() {
   const [users, setUsers] = useState<UserOption[]>([]);
   const [userId, setUserId] = useState('');
   const [status, setStatus] = useState<UserStatus | null>(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState('');
+  const [clock, setClock] = useState(formatClock());
+  const [toast, setToast] = useState('');
+  const [notifyEnabled, setNotifyEnabled] = useState(true);
+  const notifyEnabledRef = useRef(notifyEnabled);
+  notifyEnabledRef.current = notifyEnabled;
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(formatClock()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     fetch('/users')
@@ -87,6 +136,7 @@ export default function App() {
     let cancelled = false;
     setStatus(null);
     setConnected(false);
+    setToast('');
 
     fetch(`/users/${userId}/status`)
       .then(async (response) => {
@@ -128,34 +178,6 @@ export default function App() {
         | { type: 'notification'; notification: NotificationItem };
 
       if (payload.type === 'truck_position') {
-        setStatus((current) => {
-          if (!current) {
-            return current;
-          }
-
-          const trucks = current.trucks.map((truck) => {
-            if (truck.truck_id !== payload.truck.truck_id) {
-              return truck;
-            }
-
-            return {
-              ...truck,
-              lat: payload.truck.lat,
-              lng: payload.truck.lng,
-              speed: payload.truck.speed,
-              created_at: payload.truck.created_at,
-            };
-          });
-
-          return {
-            ...current,
-            trucks,
-            nearest_truck:
-              trucks.find((truck) => truck.truck_id === payload.truck.truck_id) ??
-              current.nearest_truck,
-          };
-        });
-
         fetch(`/users/${userId}/status`)
           .then((response) => response.json())
           .then((data: UserStatus) => {
@@ -166,7 +188,8 @@ export default function App() {
           .catch(() => undefined);
       }
 
-      if (payload.type === 'notification') {
+      if (payload.type === 'notification' && notifyEnabledRef.current) {
+        setToast(payload.notification.message);
         setStatus((current) => {
           if (!current) {
             return current;
@@ -193,87 +216,196 @@ export default function App() {
     };
   }, [userId]);
 
-  const selectedUser = useMemo(
-    () => users.find((user) => user.id === userId) ?? null,
-    [users, userId]
+  useEffect(() => {
+    if (!toast) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => setToast(''), 5000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const housePoint = useMemo(
+    () => parseHousePosition(status?.house.position ?? null),
+    [status?.house.position]
+  );
+  const truckMarkers = useMemo(
+    () =>
+      (status?.trucks ?? [])
+        .filter((truck) => truck.lat !== null && truck.lng !== null)
+        .map((truck) => ({
+          truck_id: truck.truck_id,
+          brand: truck.brand,
+          lat: truck.lat as number,
+          lng: truck.lng as number,
+        })),
+    [status?.trucks]
   );
 
+  const notifyRadiusM = status?.house.alert_radius_m ?? 1000;
+  const alertPriority = status?.house.alert_priority ?? 'media';
+
+  const changePriority = (priority: 'alta' | 'media' | 'baja') => {
+    if (!userId) {
+      return;
+    }
+
+    fetch(`/users/${userId}/alert-priority`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ alert_priority: priority }),
+    })
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error('priority');
+        }
+        return fetch(`/users/${userId}/status`);
+      })
+      .then((response) => response.json())
+      .then((data: UserStatus) => {
+        setStatus(data);
+        setError('');
+      })
+      .catch(() => setError('No se pudo actualizar la prioridad de la casa'));
+  };
+
+  const nearest = status?.nearest_truck ?? null;
+  const nearestMarker =
+    nearest?.lat != null && nearest?.lng != null
+      ? {
+          truck_id: nearest.truck_id,
+          brand: nearest.brand,
+          lat: nearest.lat,
+          lng: nearest.lng,
+        }
+      : null;
+  const arrived = (nearest?.distance_m ?? Number.POSITIVE_INFINITY) < 40;
+  const eta = arrived
+    ? 0
+    : estimateEtaMinutes(nearest?.distance_m ?? null, nearest?.speed ?? null);
+  const coords =
+    nearest?.lat != null && nearest?.lng != null
+      ? `${formatCoordinate(nearest.lat, 'N', 'S')}, ${formatCoordinate(nearest.lng, 'E', 'W')}`
+      : 'Sin coordenadas';
+
   return (
-    <main className="page">
-      <header className="header">
-        <div>
-          <p className="eyebrow">Cartago Ambiental</p>
-          <h1>Seguimiento del camión</h1>
+    <div className="stage">
+      <div className="demo-bar">
+        <p>Simulación: usuario final en el celular</p>
+        <label>
+          Entrar como
+          <select value={userId} onChange={(event) => setUserId(event.target.value)}>
+            {users.map((user) => (
+              <option key={user.id} value={user.id}>
+                {user.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <div className="phone">
+        <div className="phone-notch" />
+        <div className="status-bar">
+          <span>{clock}</span>
+          <span className="status-icons">{connected ? 'En vivo' : 'Sin señal'}</span>
         </div>
-        <span className={connected ? 'pill online' : 'pill'}>
-          {connected ? 'En vivo' : 'Desconectado'}
-        </span>
-      </header>
 
-      <label className="field">
-        Usuario
-        <select value={userId} onChange={(event) => setUserId(event.target.value)}>
-          {users.map((user) => (
-            <option key={user.id} value={user.id}>
-              {user.name} · {user.address}
-            </option>
-          ))}
-        </select>
-      </label>
+        <header className="app-header">
+          <div className="brand">
+            <span className="brand-mark">♻</span>
+            <div>
+              <strong>Cartago</strong>
+              <p>Limpia & Sostenible</p>
+            </div>
+          </div>
+        </header>
 
-      {error ? <p className="error">{error}</p> : null}
+        {error ? <p className="error">{error}</p> : null}
 
-      {status ? (
-        <>
-          <section className="card">
-            <h2>{selectedUser?.name}</h2>
-            <p>{status.house.address}</p>
-            <p className="muted">
-              Casa {status.house.type} · {status.house.status}
-            </p>
-          </section>
+        <section className="trip-card">
+          <div className="trip-top">
+            <p>Coordenadas: {coords}</p>
+            <span className={nearest?.lat != null ? 'route-pill' : 'route-pill idle'}>
+              {nearest?.lat != null ? 'EN RUTA' : 'SIN RUTA'}
+            </span>
+          </div>
+          <h1>
+            {arrived
+              ? 'El camión ya está en tu zona'
+              : `Tiempo aprox: ${eta ? `${eta}:00 min` : '--:-- min'}`}
+          </h1>
+          <p className="muted">
+            Camión de Recolección · {nearest?.brand ?? 'Sin camión'} · Cartago
+          </p>
+          <p className="muted">
+            {status?.house.address ?? 'Sin dirección'} · Distancia:{' '}
+            {formatDistance(nearest?.distance_m ?? null)} ·{' '}
+            {status?.notified ? 'Ya fuiste notificado' : 'Aún no hay aviso'}
+          </p>
+        </section>
 
-          <section className="grid">
-            <article className="card">
-              <p className="muted">Camión más cercano</p>
-              <h2>{status.nearest_truck?.brand ?? 'Sin datos'}</h2>
-              <p>
-                {status.nearest_truck?.lat ?? '—'}, {status.nearest_truck?.lng ?? '—'}
-              </p>
-              <p>Distancia: {formatDistance(status.nearest_truck?.distance_m ?? null)}</p>
-              <p>
-                Estado:{' '}
-                {status.nearest_truck?.nearby ? 'Cerca de tu casa' : 'Fuera de 1.5 km'}
-              </p>
-            </article>
+        <section className="map-wrap">
+          <MapView
+            house={housePoint}
+            trucks={truckMarkers}
+            nearestTruck={nearestMarker}
+            notifyRadiusM={notifyRadiusM}
+          />
+          {toast ? <div className="toast">{toast}</div> : null}
 
-            <article className={status.notified ? 'card notified' : 'card'}>
-              <p className="muted">Notificación</p>
-              <h2>{status.notified ? 'Fuiste notificado' : 'Sin notificación'}</h2>
-              <p>
-                {status.notifications[0]?.message ??
-                  'Cuando el camión esté a menos de 1.5 km, el aviso aparece aquí.'}
-              </p>
-            </article>
-          </section>
+          <div className="proximity-card">
+            <div className="proximity-row">
+              <div className="proximity-icon">◉</div>
+              <div>
+                <strong>Alerta de Proximidad</strong>
+                <p>Avisarme cuando esté a {formatAlertRadius(notifyRadiusM)}</p>
+              </div>
+              <button
+                type="button"
+                className={notifyEnabled ? 'switch on' : 'switch'}
+                onClick={() => setNotifyEnabled((value) => !value)}
+                aria-pressed={notifyEnabled}
+              >
+                <span />
+              </button>
+            </div>
+            <div className="priority-options">
+              {ALERT_DISTANCE_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  className={
+                    alertPriority === option.id ? 'priority active' : 'priority'
+                  }
+                  onClick={() => changePriority(option.id)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
 
-          <section className="card">
-            <h2>Avisos recientes</h2>
-            {status.notifications.length === 0 ? (
-              <p className="muted">Todavía no hay notificaciones.</p>
-            ) : (
-              <ul className="list">
-                {status.notifications.map((notification) => (
-                  <li key={notification.id}>
-                    <strong>{notification.message}</strong>
-                    <span>{new Date(notification.created_at).toLocaleString()}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </>
-      ) : null}
-    </main>
+        <nav className="tabbar">
+          <button type="button" className="tab active">
+            <span>🗺</span>
+            Mapa
+          </button>
+          <button type="button" className="tab" disabled>
+            <span>▣</span>
+            Escáner IA
+          </button>
+          <button type="button" className="tab" disabled>
+            <span>📍</span>
+            Puntos
+          </button>
+          <button type="button" className="tab" disabled>
+            <span>♻</span>
+            Recogida Especial
+          </button>
+        </nav>
+      </div>
+    </div>
   );
 }

@@ -22,6 +22,7 @@ export type UserStatusRow = {
   house_type: string;
   house_status: string;
   house_position: string | null;
+  alert_priority: 'alta' | 'media' | 'baja';
 };
 
 export async function findUsersByHouseIds(houseIds: string[]) {
@@ -62,7 +63,8 @@ export async function findUserStatusById(userId: string) {
        h.address,
        h.type AS house_type,
        h.status AS house_status,
-       h.position AS house_position
+       h.position AS house_position,
+       h.alert_priority
      FROM users u
      JOIN house h ON h.id = u.house_id
      WHERE u.id = $1`,
