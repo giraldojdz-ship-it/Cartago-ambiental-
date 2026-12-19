@@ -4,7 +4,7 @@ import {
   DummyPositionsQuery,
   GpsWebhookBody,
   receiveGpsWebhook,
-} from "../controllers/positions.controller.js";
+} from '../controllers/positions.controller.js';
 
 export async function positionsRoutes(app: FastifyInstance) {
   app.post<{ Body: GpsWebhookBody }>('/webhooks/gps', receiveGpsWebhook);
@@ -13,4 +13,3 @@ export async function positionsRoutes(app: FastifyInstance) {
     generateDummyPositions
   );
 }
-

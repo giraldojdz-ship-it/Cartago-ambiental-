@@ -6,7 +6,9 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "dev": "tsx watch --env-file=.env src/server.ts",
-    "build": "tsc",
+    "dev:web": "vite --config web/vite.config.ts",
+    "dev:all": "concurrently -n api,web -c green,cyan \"npm run dev\" \"npm run dev:web\"",
+    "build": "tsc && vite build --config web/vite.config.ts",
     "start": "node dist/server.js",
     "migrate:create": "node-pg-migrate --migration-file-language sql create",
     "migrate:up": "node --env-file=.env node_modules/.bin/node-pg-migrate up",
@@ -25,15 +27,24 @@
   },
   "homepage": "https://github.com/giraldojdz-ship-it/Cartago-ambiental-#readme",
   "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "@fastify/websocket": "^11.3.8",
     "dotenv": "^18.0.10",
     "fastify": "^5.12.10",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
     "node-pg-migrate": "^9.0.1",
     "tsx": "^4.23.16",
-    "typescript": "^7.1.2"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
   }
 }
