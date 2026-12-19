@@ -1,5 +1,7 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { insertTruckPosition } from '../db/positions.repository.js';
+import { findHousesWithinRadius } from '../db/houses.repository.js';
+import { findUsersByHouseIds } from '../db/users.repository.js';
 
 export interface GpsWebhookBody {
     truck_id: string;
@@ -26,8 +28,15 @@ export interface GpsWebhookBody {
   
     try {
       await insertTruckPosition({ truck_id, lat, lng, speed, created_at });
+      const houses = await findHousesWithinRadius(lat, lng);
+      const users = await findUsersByHouseIds(houses.map((house) => house.id));
 
-      return reply.code(201).send({ ok: true });
+      const housesWithUsers = houses.map((house) => ({
+        ...house,
+        users: users.filter((user) => user.house_id === house.id),
+      }));
+
+      return reply.code(201).send({ ok: true, houses: housesWithUsers });
     } catch (err: any) {
       if (err.code === '23503') {
         return reply.code(404).send({ error: 'truck_id no existe' });
