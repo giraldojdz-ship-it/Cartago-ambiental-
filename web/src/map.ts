@@ -3,6 +3,11 @@ export type LatLng = {
   lng: number;
 };
 
+export function shortTruckName(brand: string) {
+  const firstWord = brand.trim().split(/\s+/)[0];
+  return firstWord || brand;
+}
+
 export function parseHousePosition(position: string | null): LatLng | null {
   if (!position) {
     return null;

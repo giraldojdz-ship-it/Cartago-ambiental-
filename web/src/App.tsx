@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import MapView from './MapView';
-import { parseHousePosition } from './map';
+import { parseHousePosition, shortTruckName } from './map';
 
 type UserOption = {
   id: string;
@@ -30,6 +30,22 @@ type NotificationItem = {
   created_at: string;
 };
 
+type RoutePoint = {
+  lat: number;
+  lng: number;
+};
+
+type HouseRoute = {
+  id: string;
+  name: string;
+  truck_id: string;
+  truck_brand: string;
+  start_time: string;
+  end_time: string;
+  weekdays: number[];
+  path: RoutePoint[];
+};
+
 type UserStatus = {
   user: {
     id: string;
@@ -46,6 +62,8 @@ type UserStatus = {
     alert_priority: 'alta' | 'media' | 'baja';
     alert_radius_m: number;
   };
+  route: HouseRoute | null;
+  alternative_routes: HouseRoute[];
   trucks: TruckStatus[];
   nearest_truck: TruckStatus | null;
   notified: boolean;
@@ -99,6 +117,118 @@ function estimateEtaMinutes(distanceM: number | null, speed: number | null) {
   return Math.max(1, Math.round((distanceM / 1000 / kmh) * 60));
 }
 
+const WEEKDAY_LABELS = [
+  '',
+  'lunes',
+  'martes',
+  'miércoles',
+  'jueves',
+  'viernes',
+  'sábado',
+  'domingo',
+];
+
+function formatRouteDays(weekdays: number[]) {
+  const labels = weekdays
+    .map((day) => WEEKDAY_LABELS[day])
+    .filter((label): label is string => Boolean(label));
+
+  if (labels.length === 0) {
+    return 'Sin días asignados';
+  }
+
+  if (labels.length === 1) {
+    return labels[0];
+  }
+
+  return `${labels.slice(0, -1).join(', ')} y ${labels[labels.length - 1]}`;
+}
+
+function formatRouteTime(startTime: string) {
+  const [hourText, minuteText] = startTime.split(':');
+  const hour = Number(hourText);
+  const minute = Number(minuteText);
+
+  if (!Number.isFinite(hour) || !Number.isFinite(minute)) {
+    return startTime;
+  }
+
+  const date = new Date();
+  date.setHours(hour, minute, 0, 0);
+  return date
+    .toLocaleTimeString('es-CO', {
+      hour: 'numeric',
+      minute: '2-digit',
+    })
+    .replace(/\s/g, '\u00a0');
+}
+
+function minutesFromTime(value: string) {
+  const [hourText, minuteText] = value.split(':');
+  const hour = Number(hourText);
+  const minute = Number(minuteText);
+
+  if (!Number.isFinite(hour) || !Number.isFinite(minute)) {
+    return null;
+  }
+
+  return hour * 60 + minute;
+}
+
+function isoWeekday(date: Date) {
+  const day = date.getDay();
+  return day === 0 ? 7 : day;
+}
+
+function routeScheduleAlert(route: HouseRoute, now: Date) {
+  const startMinutes = minutesFromTime(route.start_time);
+  const endMinutes = minutesFromTime(route.end_time);
+
+  if (startMinutes === null || endMinutes === null) {
+    return null;
+  }
+
+  const today = isoWeekday(now);
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const windowLabel = `${formatRouteTime(route.start_time)} a ${formatRouteTime(route.end_time)}`;
+
+  if (!route.weekdays.includes(today)) {
+    return `El camión de tu ruta ya está fuera del horario. Hoy no pasa; recolecta ${formatRouteDays(route.weekdays)} de ${windowLabel}`;
+  }
+
+  if (nowMinutes < startMinutes) {
+    return `El camión de tu ruta todavía no entra en horario. Hoy pasa de ${windowLabel}`;
+  }
+
+  if (nowMinutes > endMinutes) {
+    return `El camión de tu ruta ya está fuera del horario. Hoy pasaba de ${windowLabel}`;
+  }
+
+  return null;
+}
+
+function formatNotificationTime(value: string) {
+  return new Date(value).toLocaleString('es-CO', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function seenStorageKey(userId: string) {
+  return `cartago-notifications-seen-${userId}`;
+}
+
+function readSeenIds(userId: string) {
+  try {
+    const raw = window.localStorage.getItem(seenStorageKey(userId));
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function App() {
   const [users, setUsers] = useState<UserOption[]>([]);
   const [userId, setUserId] = useState('');
@@ -106,13 +236,20 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState('');
   const [clock, setClock] = useState(formatClock());
+  const [now, setNow] = useState(() => new Date());
   const [toast, setToast] = useState('');
   const [notifyEnabled, setNotifyEnabled] = useState(true);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [seenIds, setSeenIds] = useState<string[]>([]);
   const notifyEnabledRef = useRef(notifyEnabled);
   notifyEnabledRef.current = notifyEnabled;
 
   useEffect(() => {
-    const timer = window.setInterval(() => setClock(formatClock()), 30000);
+    const timer = window.setInterval(() => {
+      const current = new Date();
+      setNow(current);
+      setClock(formatClock(current));
+    }, 30000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -137,6 +274,8 @@ export default function App() {
     setStatus(null);
     setConnected(false);
     setToast('');
+    setHistoryOpen(false);
+    setSeenIds(readSeenIds(userId));
 
     fetch(`/users/${userId}/status`)
       .then(async (response) => {
@@ -232,14 +371,19 @@ export default function App() {
   const truckMarkers = useMemo(
     () =>
       (status?.trucks ?? [])
-        .filter((truck) => truck.lat !== null && truck.lng !== null)
+        .filter(
+          (truck) =>
+            truck.lat !== null &&
+            truck.lng !== null &&
+            (truck.nearby || truck.truck_id === status?.route?.truck_id)
+        )
         .map((truck) => ({
           truck_id: truck.truck_id,
           brand: truck.brand,
           lat: truck.lat as number,
           lng: truck.lng as number,
         })),
-    [status?.trucks]
+    [status?.trucks, status?.route?.truck_id]
   );
 
   const notifyRadiusM = status?.house.alert_radius_m ?? 1000;
@@ -269,9 +413,35 @@ export default function App() {
       .catch(() => setError('No se pudo actualizar la prioridad de la casa'));
   };
 
-  const nearest = status?.nearest_truck ?? null;
+  const notifications = status?.notifications ?? [];
+  const unreadCount = notifications.filter(
+    (item) => !seenIds.includes(item.id)
+  ).length;
+
+  const openHistory = () => {
+    const ids = notifications.map((item) => item.id);
+    setHistoryOpen(true);
+    setSeenIds(ids);
+    if (userId) {
+      window.localStorage.setItem(seenStorageKey(userId), JSON.stringify(ids));
+    }
+  };
+
+  const route = status?.route ?? null;
+  const routePath = useMemo(() => route?.path ?? [], [route?.path]);
+  const alternativeRoutes = useMemo(
+    () => status?.alternative_routes ?? [],
+    [status?.alternative_routes]
+  );
+  const routeTruck =
+    (status?.trucks ?? []).find((truck) => truck.truck_id === route?.truck_id) ??
+    null;
+  const nearest = routeTruck ?? status?.nearest_truck ?? null;
   const nearestMarker =
-    nearest?.lat != null && nearest?.lng != null
+    nearest &&
+    nearest.lat != null &&
+    nearest.lng != null &&
+    (nearest.nearby || nearest.truck_id === route?.truck_id)
       ? {
           truck_id: nearest.truck_id,
           brand: nearest.brand,
@@ -287,6 +457,7 @@ export default function App() {
     nearest?.lat != null && nearest?.lng != null
       ? `${formatCoordinate(nearest.lat, 'N', 'S')}, ${formatCoordinate(nearest.lng, 'E', 'W')}`
       : 'Sin coordenadas';
+  const scheduleAlert = route ? routeScheduleAlert(route, now) : null;
 
   return (
     <div className="stage">
@@ -319,6 +490,15 @@ export default function App() {
               <p>Limpia & Sostenible</p>
             </div>
           </div>
+          <button
+            type="button"
+            className="bell-button"
+            onClick={openHistory}
+            aria-label="Historial de notificaciones"
+          >
+            🔔
+            {unreadCount > 0 ? <span className="bell-dot" /> : null}
+          </button>
         </header>
 
         {error ? <p className="error">{error}</p> : null}
@@ -336,13 +516,29 @@ export default function App() {
               : `Tiempo aprox: ${eta ? `${eta}:00 min` : '--:-- min'}`}
           </h1>
           <p className="muted">
-            Camión de Recolección · {nearest?.brand ?? 'Sin camión'} · Cartago
+            Camión de Recolección ·{' '}
+            {nearest?.brand ? shortTruckName(nearest.brand) : 'Sin camión'} ·
+            Cartago
           </p>
           <p className="muted">
             {status?.house.address ?? 'Sin dirección'} · Distancia:{' '}
-            {formatDistance(nearest?.distance_m ?? null)} ·{' '}
-            {status?.notified ? 'Ya fuiste notificado' : 'Aún no hay aviso'}
+            {formatDistance(nearest?.distance_m ?? null)}
           </p>
+          <p className="route-schedule">
+            {route
+              ? `${route.name} · ${route.truck_brand} · Pasa ${formatRouteDays(route.weekdays)} de ${formatRouteTime(route.start_time)} a ${formatRouteTime(route.end_time)}`
+              : 'Esta casa aún no tiene ruta de recolección'}
+          </p>
+          {scheduleAlert ? <p className="route-alert">{scheduleAlert}</p> : null}
+          {alternativeRoutes.length > 0 ? (
+            <p className="route-alternative">
+              {alternativeRoutes.length === 1
+                ? `Ruta alternativa cerca: ${alternativeRoutes[0].name} · ${alternativeRoutes[0].truck_brand}`
+                : `Rutas alternativas cerca: ${alternativeRoutes
+                    .map((item) => `${item.name} · ${item.truck_brand}`)
+                    .join(', ')}`}
+            </p>
+          ) : null}
         </section>
 
         <section className="map-wrap">
@@ -351,6 +547,8 @@ export default function App() {
             trucks={truckMarkers}
             nearestTruck={nearestMarker}
             notifyRadiusM={notifyRadiusM}
+            routePath={routePath}
+            alternativeRoutes={alternativeRoutes}
           />
           {toast ? <div className="toast">{toast}</div> : null}
 
@@ -386,6 +584,29 @@ export default function App() {
             </div>
           </div>
         </section>
+
+        {historyOpen ? (
+          <div className="history-sheet">
+            <div className="history-head">
+              <strong>Notificaciones</strong>
+              <button type="button" onClick={() => setHistoryOpen(false)}>
+                Cerrar
+              </button>
+            </div>
+            {notifications.length === 0 ? (
+              <p className="history-empty">Aún no hay notificaciones</p>
+            ) : (
+              <ul className="history-list">
+                {notifications.map((item) => (
+                  <li key={item.id}>
+                    <strong>{item.message}</strong>
+                    <span>{formatNotificationTime(item.created_at)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
 
         <nav className="tabbar">
           <button type="button" className="tab active">

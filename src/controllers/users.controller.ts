@@ -3,6 +3,10 @@ import { findUserStatusById, listUsers } from '../db/users.repository.js';
 import { findLatestTruckPositionsForHouse } from '../db/trucks.repository.js';
 import { findRecentNotificationsByUserId } from '../db/notifications.repository.js';
 import {
+  findRouteByHouseId,
+  findRoutesByTruckIds,
+} from '../db/routes.repository.js';
+import {
   isAlertPriority,
   radiusForPriority,
   updateHouseAlertPriority,
@@ -29,6 +33,18 @@ export const getUserStatus = async (
   const alertRadiusM = radiusForPriority(user.alert_priority);
   const trucks = await findLatestTruckPositionsForHouse(user.house_id);
   const notifications = await findRecentNotificationsByUserId(user.id);
+  const route = await findRouteByHouseId(user.house_id);
+  const nearbyOtherTruckIds = trucks
+    .filter(
+      (truck) =>
+        truck.distance_m !== null &&
+        Number(truck.distance_m) <= alertRadiusM &&
+        truck.truck_id !== route?.truck_id
+    )
+    .map((truck) => truck.truck_id);
+  const alternativeRoutes = (
+    await findRoutesByTruckIds(nearbyOtherTruckIds)
+  ).filter((item) => item.id !== route?.id);
   const nearestTruck = trucks
     .filter((truck) => truck.distance_m !== null)
     .sort((a, b) => Number(a.distance_m) - Number(b.distance_m))[0] ?? null;
@@ -49,6 +65,8 @@ export const getUserStatus = async (
       alert_priority: user.alert_priority,
       alert_radius_m: alertRadiusM,
     },
+    route,
+    alternative_routes: alternativeRoutes,
     trucks: trucks.map((truck) => ({
       ...truck,
       distance_m: truck.distance_m === null ? null : Number(truck.distance_m),
