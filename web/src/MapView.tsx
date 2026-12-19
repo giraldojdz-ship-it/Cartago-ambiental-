@@ -1,4 +1,4 @@
-import { Fragment, useEffect } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import {
   Circle,
   MapContainer,
@@ -152,52 +152,45 @@ function FitMap({
   house,
   trucks,
   notifyRadiusM,
-  routePath = [],
-  alternativeRoutes = [],
-}: Omit<MapViewProps, 'nearestTruck'>) {
+}: Omit<MapViewProps, 'nearestTruck' | 'routePath' | 'alternativeRoutes'>) {
   const map = useMap();
+  const fittedHouseKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const points: [number, number][] = [];
-
-    if (house) {
-      points.push([house.lat, house.lng]);
-      if (routePath.length < 2) {
-        const bounds = radiusBounds(house.lat, house.lng, notifyRadiusM);
-        points.push(bounds[0], bounds[1]);
-      }
-    }
-
-    for (const truck of trucks) {
-      points.push([truck.lat, truck.lng]);
-    }
-
-    for (const point of routePath) {
-      points.push([point.lat, point.lng]);
-    }
-
-    for (const route of alternativeRoutes) {
-      for (const point of route.path) {
-        points.push([point.lat, point.lng]);
-      }
-    }
-
-    if (points.length === 0) {
+    if (!house) {
       return;
     }
 
-    if (points.length === 1) {
-      map.setView(points[0], 16);
-    } else {
-      map.fitBounds(points, {
-        paddingTopLeft: [36, 36],
-        paddingBottomRight: [36, 36],
-        maxZoom: routePath.length > 1 || alternativeRoutes.length > 0 ? 14 : 16,
-      });
+    const houseKey = `${house.lat},${house.lng},${notifyRadiusM}`;
+
+    if (fittedHouseKeyRef.current === houseKey) {
+      return;
     }
 
+    const points: [number, number][] = [[house.lat, house.lng]];
+    const bounds = radiusBounds(house.lat, house.lng, notifyRadiusM);
+    points.push(bounds[0], bounds[1]);
+
+    for (const truck of trucks) {
+      const distanceM = map.distance(
+        [house.lat, house.lng],
+        [truck.lat, truck.lng]
+      );
+
+      if (distanceM <= notifyRadiusM * 1.25) {
+        points.push([truck.lat, truck.lng]);
+      }
+    }
+
+    map.fitBounds(points, {
+      paddingTopLeft: [28, 28],
+      paddingBottomRight: [28, 28],
+      maxZoom: 16,
+    });
+
     map.invalidateSize();
-  }, [house, trucks, notifyRadiusM, routePath, alternativeRoutes, map]);
+    fittedHouseKeyRef.current = houseKey;
+  }, [house, trucks, notifyRadiusM, map]);
 
   return null;
 }
@@ -249,8 +242,6 @@ export default function MapView({
         house={house}
         trucks={trucks}
         notifyRadiusM={notifyRadiusM}
-        routePath={routePath}
-        alternativeRoutes={alternativeRoutes}
       />
       {alternativeRoutes.map((route) =>
         route.path.length > 1 ? (
