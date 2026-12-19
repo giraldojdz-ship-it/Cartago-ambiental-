@@ -22,7 +22,7 @@ export type CreateNotificationInput = {
   message: string;
 };
 
-const DEDUPE_MINUTES = 5;
+const DEDUPE_SECONDS = 30;
 
 export async function createNotificationIfNeeded(input: CreateNotificationInput) {
   const recent = await query<{ id: string }>(
@@ -30,9 +30,9 @@ export async function createNotificationIfNeeded(input: CreateNotificationInput)
      FROM notification
      WHERE user_id = $1
        AND truck_id = $2
-       AND created_at > NOW() - ($3 || ' minutes')::interval
+       AND created_at > NOW() - ($3 || ' seconds')::interval
      LIMIT 1`,
-    [input.user_id, input.truck_id, String(DEDUPE_MINUTES)]
+    [input.user_id, input.truck_id, String(DEDUPE_SECONDS)]
   );
 
   if (recent.rows[0]) {
