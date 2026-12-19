@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:17-alpine
+    image: imresamu/postgis:17-3.5-alpine
     container_name: postgres_db
     restart: unless-stopped
     environment:
