@@ -1,5 +1,5 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
-import { query } from '../db/index.js'
+import { insertTruckPosition } from '../db/positions.repository.js';
 
 export interface GpsWebhookBody {
     truck_id: string;
@@ -25,16 +25,8 @@ export interface GpsWebhookBody {
     }
   
     try {
-      const sql = created_at
-        ? 'INSERT INTO truck_position (truck_id, lat, lng, speed, created_at) VALUES ($1, $2, $3, $4, $5)'
-        : 'INSERT INTO truck_position (truck_id, lat, lng, speed) VALUES ($1, $2, $3, $4)';
-  
-      const params = created_at
-        ? [truck_id, lat, lng, speed, created_at]
-        : [truck_id, lat, lng, speed];
-  
-      await query(sql, params);
-  
+      await insertTruckPosition({ truck_id, lat, lng, speed, created_at });
+
       return reply.code(201).send({ ok: true });
     } catch (err: any) {
       if (err.code === '23503') {
