@@ -46,6 +46,12 @@ type HouseRoute = {
   path: RoutePoint[];
 };
 
+type ChatMessage = {
+  id: string;
+  role: 'user' | 'bot';
+  text: string;
+};
+
 type UserStatus = {
   user: {
     id: string;
@@ -117,32 +123,7 @@ function estimateEtaMinutes(distanceM: number | null, speed: number | null) {
   return Math.max(1, Math.round((distanceM / 1000 / kmh) * 60));
 }
 
-const WEEKDAY_LABELS = [
-  '',
-  'lunes',
-  'martes',
-  'miércoles',
-  'jueves',
-  'viernes',
-  'sábado',
-  'domingo',
-];
-
-function formatRouteDays(weekdays: number[]) {
-  const labels = weekdays
-    .map((day) => WEEKDAY_LABELS[day])
-    .filter((label): label is string => Boolean(label));
-
-  if (labels.length === 0) {
-    return 'Sin días asignados';
-  }
-
-  if (labels.length === 1) {
-    return labels[0];
-  }
-
-  return `${labels.slice(0, -1).join(', ')} y ${labels[labels.length - 1]}`;
-}
+const WEEKDAY_SHORT = ['', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 
 function formatRouteTime(startTime: string) {
   const [hourText, minuteText] = startTime.split(':');
@@ -190,18 +171,26 @@ function routeScheduleAlert(route: HouseRoute, now: Date) {
 
   const today = isoWeekday(now);
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const windowLabel = `${formatRouteTime(route.start_time)} a ${formatRouteTime(route.end_time)}`;
 
   if (!route.weekdays.includes(today)) {
-    return `El camión de tu ruta ya está fuera del horario. Hoy no pasa; recolecta ${formatRouteDays(route.weekdays)} de ${windowLabel}`;
+    return {
+      title: 'Hoy no pasa',
+      detail: 'El camión de tu ruta está fuera de horario',
+    };
   }
 
   if (nowMinutes < startMinutes) {
-    return `El camión de tu ruta todavía no entra en horario. Hoy pasa de ${windowLabel}`;
+    return {
+      title: 'Aún no empieza',
+      detail: `Hoy recolecta de ${formatRouteTime(route.start_time)} a ${formatRouteTime(route.end_time)}`,
+    };
   }
 
   if (nowMinutes > endMinutes) {
-    return `El camión de tu ruta ya está fuera del horario. Hoy pasaba de ${windowLabel}`;
+    return {
+      title: 'Fuera de horario',
+      detail: 'El camión de tu ruta ya terminó por hoy',
+    };
   }
 
   return null;
@@ -240,6 +229,10 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [notifyEnabled, setNotifyEnabled] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatInput, setChatInput] = useState('');
+  const [chatBusy, setChatBusy] = useState(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [seenIds, setSeenIds] = useState<string[]>([]);
   const notifyEnabledRef = useRef(notifyEnabled);
   notifyEnabledRef.current = notifyEnabled;
@@ -275,6 +268,9 @@ export default function App() {
     setConnected(false);
     setToast('');
     setHistoryOpen(false);
+    setChatOpen(false);
+    setChatInput('');
+    setChatMessages([]);
     setSeenIds(readSeenIds(userId));
 
     fetch(`/users/${userId}/status`)
@@ -421,10 +417,55 @@ export default function App() {
   const openHistory = () => {
     const ids = notifications.map((item) => item.id);
     setHistoryOpen(true);
+    setChatOpen(false);
     setSeenIds(ids);
     if (userId) {
       window.localStorage.setItem(seenStorageKey(userId), JSON.stringify(ids));
     }
+  };
+
+  const sendChat = (text: string) => {
+    const message = text.trim();
+
+    if (!userId || !message || chatBusy) {
+      return;
+    }
+
+    setChatBusy(true);
+    setChatInput('');
+    setChatMessages((current) => [
+      ...current,
+      { id: `user-${Date.now()}`, role: 'user', text: message },
+    ]);
+
+    fetch(`/users/${userId}/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message }),
+    })
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error('chat');
+        }
+        return response.json() as Promise<{ answer: string }>;
+      })
+      .then((data) => {
+        setChatMessages((current) => [
+          ...current,
+          { id: `bot-${Date.now()}`, role: 'bot', text: data.answer },
+        ]);
+      })
+      .catch(() => {
+        setChatMessages((current) => [
+          ...current,
+          {
+            id: `bot-${Date.now()}`,
+            role: 'bot',
+            text: 'No pude consultar esa información ahora.',
+          },
+        ]);
+      })
+      .finally(() => setChatBusy(false));
   };
 
   const route = status?.route ?? null;
@@ -503,6 +544,64 @@ export default function App() {
 
         {error ? <p className="error">{error}</p> : null}
 
+        {chatOpen ? (
+          <section className="chat-sheet">
+            <div className="history-head">
+              <strong>Pregúntale a Cartago</strong>
+            </div>
+            <div className="chat-list">
+              {chatMessages.length === 0 ? (
+                <p className="history-empty">
+                  Pregunta por el horario, el camión de tu ruta, las
+                  notificaciones o tu radio de alerta.
+                </p>
+              ) : (
+                chatMessages.map((item) => (
+                  <p
+                    key={item.id}
+                    className={item.role === 'user' ? 'chat-bubble user' : 'chat-bubble bot'}
+                  >
+                    {item.text}
+                  </p>
+                ))
+              )}
+            </div>
+            <div className="chat-suggestions">
+              {[
+                '¿Qué días pasa el camión?',
+                '¿Ya está fuera del horario?',
+                '¿Dónde está el camión de mi ruta?',
+              ].map((question) => (
+                <button
+                  key={question}
+                  type="button"
+                  onClick={() => sendChat(question)}
+                  disabled={chatBusy}
+                >
+                  {question}
+                </button>
+              ))}
+            </div>
+            <form
+              className="chat-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                sendChat(chatInput);
+              }}
+            >
+              <input
+                value={chatInput}
+                onChange={(event) => setChatInput(event.target.value)}
+                placeholder="Escribe tu pregunta"
+                disabled={chatBusy}
+              />
+              <button type="submit" disabled={chatBusy || !chatInput.trim()}>
+                Enviar
+              </button>
+            </form>
+          </section>
+        ) : (
+          <>
         <section className="trip-card">
           <div className="trip-top">
             <p>Coordenadas: {coords}</p>
@@ -524,20 +623,53 @@ export default function App() {
             {status?.house.address ?? 'Sin dirección'} · Distancia:{' '}
             {formatDistance(nearest?.distance_m ?? null)}
           </p>
-          <p className="route-schedule">
-            {route
-              ? `${route.name} · ${route.truck_brand} · Pasa ${formatRouteDays(route.weekdays)} de ${formatRouteTime(route.start_time)} a ${formatRouteTime(route.end_time)}`
-              : 'Esta casa aún no tiene ruta de recolección'}
-          </p>
-          {scheduleAlert ? <p className="route-alert">{scheduleAlert}</p> : null}
+          {route ? (
+            <div className="route-panel">
+              <div className="route-panel-top">
+                <div>
+                  <strong>{route.name}</strong>
+                  <p>{shortTruckName(route.truck_brand)}</p>
+                </div>
+                <span className="route-hours">
+                  {formatRouteTime(route.start_time)} – {formatRouteTime(route.end_time)}
+                </span>
+              </div>
+              <div className="day-chips">
+                {WEEKDAY_SHORT.slice(1).map((label, index) => {
+                  const day = index + 1;
+                  const active = route.weekdays.includes(day);
+                  return (
+                    <span
+                      key={label}
+                      className={active ? 'day-chip on' : 'day-chip'}
+                    >
+                      {label}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <p className="muted">Esta casa aún no tiene ruta de recolección</p>
+          )}
+          {scheduleAlert ? (
+            <div className="schedule-banner">
+              <strong>{scheduleAlert.title}</strong>
+              <span>{scheduleAlert.detail}</span>
+            </div>
+          ) : null}
           {alternativeRoutes.length > 0 ? (
-            <p className="route-alternative">
-              {alternativeRoutes.length === 1
-                ? `Ruta alternativa cerca: ${alternativeRoutes[0].name} · ${alternativeRoutes[0].truck_brand}`
-                : `Rutas alternativas cerca: ${alternativeRoutes
-                    .map((item) => `${item.name} · ${item.truck_brand}`)
-                    .join(', ')}`}
-            </p>
+            <div className="alt-route-card">
+              <span>Cerca ahora</span>
+              <strong>
+                {alternativeRoutes
+                  .map(
+                    (item) =>
+                      `${item.name} · ${shortTruckName(item.truck_brand)}`
+                  )
+                  .join(' · ')}
+              </strong>
+            </div>
           ) : null}
         </section>
 
@@ -551,39 +683,41 @@ export default function App() {
             alternativeRoutes={alternativeRoutes}
           />
           {toast ? <div className="toast">{toast}</div> : null}
-
-          <div className="proximity-card">
-            <div className="proximity-row">
-              <div className="proximity-icon">◉</div>
-              <div>
-                <strong>Alerta de Proximidad</strong>
-                <p>Avisarme cuando esté a {formatAlertRadius(notifyRadiusM)}</p>
-              </div>
-              <button
-                type="button"
-                className={notifyEnabled ? 'switch on' : 'switch'}
-                onClick={() => setNotifyEnabled((value) => !value)}
-                aria-pressed={notifyEnabled}
-              >
-                <span />
-              </button>
-            </div>
-            <div className="priority-options">
-              {ALERT_DISTANCE_OPTIONS.map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  className={
-                    alertPriority === option.id ? 'priority active' : 'priority'
-                  }
-                  onClick={() => changePriority(option.id)}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </div>
         </section>
+
+        <div className="proximity-card">
+          <div className="proximity-row">
+            <div className="proximity-icon">◉</div>
+            <div>
+              <strong>Alerta de Proximidad</strong>
+              <p>Avisarme cuando esté a {formatAlertRadius(notifyRadiusM)}</p>
+            </div>
+            <button
+              type="button"
+              className={notifyEnabled ? 'switch on' : 'switch'}
+              onClick={() => setNotifyEnabled((value) => !value)}
+              aria-pressed={notifyEnabled}
+            >
+              <span />
+            </button>
+          </div>
+          <div className="priority-options">
+            {ALERT_DISTANCE_OPTIONS.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                className={
+                  alertPriority === option.id ? 'priority active' : 'priority'
+                }
+                onClick={() => changePriority(option.id)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+          </>
+        )}
 
         {historyOpen ? (
           <div className="history-sheet">
@@ -609,21 +743,27 @@ export default function App() {
         ) : null}
 
         <nav className="tabbar">
-          <button type="button" className="tab active">
+          <button
+            type="button"
+            className={chatOpen ? 'tab' : 'tab active'}
+            onClick={() => {
+              setChatOpen(false);
+              setHistoryOpen(false);
+            }}
+          >
             <span>🗺</span>
             Mapa
           </button>
-          <button type="button" className="tab" disabled>
-            <span>▣</span>
-            Escáner IA
-          </button>
-          <button type="button" className="tab" disabled>
-            <span>📍</span>
-            Puntos
-          </button>
-          <button type="button" className="tab" disabled>
-            <span>♻</span>
-            Recogida Especial
+          <button
+            type="button"
+            className={chatOpen ? 'tab active' : 'tab'}
+            onClick={() => {
+              setHistoryOpen(false);
+              setChatOpen(true);
+            }}
+          >
+            <span>💬</span>
+            Chat
           </button>
         </nav>
       </div>

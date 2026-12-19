@@ -190,8 +190,8 @@ function FitMap({
       map.setView(points[0], 16);
     } else {
       map.fitBounds(points, {
-        paddingTopLeft: [48, 48],
-        paddingBottomRight: [48, 168],
+        paddingTopLeft: [36, 36],
+        paddingBottomRight: [36, 36],
         maxZoom: routePath.length > 1 || alternativeRoutes.length > 0 ? 14 : 16,
       });
     }
