@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import { positionsRoutes } from './routes/positions.routes.js';
 
 const app = Fastify({
   logger: true
@@ -7,6 +8,8 @@ const app = Fastify({
 app.get('/', async (request, reply) => {
   return { status: 'ok', message: 'Fastify + TypeScript funcionando' };
 });
+
+app.register(positionsRoutes);
 
 const start = async () => {
   try {
